@@ -64,6 +64,8 @@ export interface ProjectListItem {
   createdBy: string | null;
   /** How many accounts are currently assigned to this project. */
   assignedCount: number;
+  /** Their emails, so a delete can name who will be left without a project. */
+  assignedEmails: string[];
   /** How many task rows (cases) it holds. */
   taskCount: number;
 }
@@ -107,19 +109,24 @@ export const getTaskProjectId = (taskId: number): number | null =>
 /** The projects this admin can see, newest first, with assignment + size
  * counts (switcher, Projects dialog, Reviewer Mode and Export pickers). */
 export const listProjectsForAdmin = (admin: SessionUser): ProjectListItem[] =>
-  getDb()
-    .prepare(
-      `SELECT p.id AS id,
-              p.file_name AS fileName,
-              p.created_at AS createdAt,
-              p.created_by AS createdBy,
-              (SELECT COUNT(*) FROM users u WHERE u.project_id = p.id) AS assignedCount,
-              (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id) AS taskCount
-         FROM project p
-        WHERE ${VISIBLE_TO_ADMIN}
-        ORDER BY p.created_at DESC, p.id DESC`,
-    )
-    .all({ email: admin.email, userId: admin.id }) as ProjectListItem[];
+  (
+    getDb()
+      .prepare(
+        `SELECT p.id AS id,
+                p.file_name AS fileName,
+                p.created_at AS createdAt,
+                p.created_by AS createdBy,
+                (SELECT COUNT(*) FROM users u WHERE u.project_id = p.id) AS assignedCount,
+                (SELECT group_concat(u.email, char(10)) FROM users u WHERE u.project_id = p.id) AS assignedEmails,
+                (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id) AS taskCount
+           FROM project p
+          WHERE ${VISIBLE_TO_ADMIN}
+          ORDER BY p.created_at DESC, p.id DESC`,
+      )
+      .all({ email: admin.email, userId: admin.id }) as (Omit<ProjectListItem, 'assignedEmails'> & {
+      assignedEmails: string | null;
+    })[]
+  ).map((p) => ({ ...p, assignedEmails: p.assignedEmails ? p.assignedEmails.split('\n').sort() : [] }));
 
 /**
  * Create a new project (labeling config + unannotated task rows) and assign the
@@ -203,20 +210,18 @@ export const appendTasksAndAssign = (
 
 /**
  * Delete a project and everything under it: its tasks, and their annotations
- * and adjudications (all via ON DELETE CASCADE). Only allowed when no account is
- * assigned to it, so an actively-used project can't be wiped by accident;
- * move its accounts to another project (Access Settings) first.
+ * and adjudications (all via ON DELETE CASCADE). Accounts still assigned to it,
+ * the deleting admin included, are left on no project; their annotations on
+ * other projects are untouched.
  */
 export const deleteProject = (projectId: number): void => {
   const db = getDb();
-  const assigned = (
-    db.prepare('SELECT COUNT(*) AS n FROM users WHERE project_id = ?').get(projectId) as { n: number }
-  ).n;
-  if (assigned > 0) {
-    throw new Error('Reassign this project’s accounts before deleting it.');
-  }
-  const result = db.prepare('DELETE FROM project WHERE id = ?').run(projectId);
-  if (result.changes === 0) throw new Error('That project no longer exists.');
+  const tx = db.transaction(() => {
+    db.prepare('UPDATE users SET project_id = NULL WHERE project_id = ?').run(projectId);
+    const result = db.prepare('DELETE FROM project WHERE id = ?').run(projectId);
+    if (result.changes === 0) throw new Error('That project no longer exists.');
+  });
+  tx();
 };
 
 /**

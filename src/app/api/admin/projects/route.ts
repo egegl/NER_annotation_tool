@@ -36,8 +36,8 @@ export async function GET() {
 }
 
 /**
- * Admin only: delete an unused project (and its cases + annotations, via
- * cascade). Rejected by the repo when any account is still assigned to it.
+ * Admin only: delete a project (and its cases + annotations, via cascade).
+ * Accounts on it, the admin's own included, are left on no project.
  */
 export async function DELETE(request: Request) {
   try {
