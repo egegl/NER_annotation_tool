@@ -46,8 +46,8 @@ The top bar reads left to right as project, mode, actions, account:
   every project with its case and account counts. Picking one opens it for you,
   and Labeling Setup, Export and newly created accounts then default to it. In
   Review it switches the review to that project. The same menu has **Upload new
-  project…** and **Manage projects…** (an Open button per row, and delete for
-  projects no account is on).
+  project…** and **Manage projects…** (an Open button per row, and delete;
+  accounts on a deleted project are left on none).
 - **Annotate | Review** switches between your own annotating and Reviewer Mode.
 - **Labeling Setup** and **Export** act on the open project.
 - **Account menu** (right corner) has **Access Settings**, which includes a

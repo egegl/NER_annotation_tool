@@ -38,27 +38,31 @@ interface ProjectItem {
   createdAt: string;
   createdBy: string | null;
   assignedCount: number;
+  assignedEmails: string[];
   taskCount: number;
 }
 
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** The admin's own current project, flagged in the list (never deletable). */
+  /** The project on screen, flagged in the list. */
   currentProjectId: number | null;
-  /** Called after a successful delete, so the parent can refresh if needed. */
-  onDeleted?: () => void;
+  /** The project the admin's own account is on (differs from the one on screen
+   * in Reviewer Mode). Deleting it leaves the admin on no project. */
+  ownProjectId: number | null;
+  /** Called after a successful delete with the deleted id, so the parent can
+   * refresh and leave a project that no longer exists. */
+  onDeleted?: (projectId: number) => void;
   /** Open a project (make it the admin's current one). The dialog closes first. */
   onOpenProject?: (projectId: number) => void;
 }
 
 /**
- * Admin-only project management. Lists every uploaded project, opens any of them
- * as the admin's current project, and deletes unused ones (no accounts
- * assigned). A project with assignees must have them moved first (Access
- * Settings); its trash button is disabled.
+ * Admin-only project management. Lists the admin's projects, opens any of them
+ * as the admin's current project, and deletes them. Accounts on a deleted
+ * project are left on no project; the confirmation names them.
  */
-export function ManageProjectsDialog({ open, onOpenChange, currentProjectId, onDeleted, onOpenProject }: Props) {
+export function ManageProjectsDialog({ open, onOpenChange, currentProjectId, ownProjectId, onDeleted, onOpenProject }: Props) {
   const { toast } = useToast();
   const [projects, setProjects] = useState<ProjectItem[] | null>(null);
   const [listError, setListError] = useState('');
@@ -93,7 +97,7 @@ export function ManageProjectsDialog({ open, onOpenChange, currentProjectId, onD
       toast({ title: 'Project deleted', description: `${pendingDelete.fileName} and its annotations were removed.` });
       setPendingDelete(null);
       await loadProjects();
-      onDeleted?.();
+      onDeleted?.(pendingDelete.id);
     } catch (err) {
       toast({
         variant: 'destructive',
@@ -113,9 +117,9 @@ export function ManageProjectsDialog({ open, onOpenChange, currentProjectId, onD
             <DialogTitle>Projects</DialogTitle>
             <DialogDescription>
               The projects you uploaded (other admins&apos; projects are not shown). Open
-              one to work on it; your annotations on the others are kept. Delete an unused one (no accounts assigned) to permanently
-              remove its cases and annotations. To delete a project that is in use, first
-              move its accounts to another project in Access Settings.
+              one to work on it; your annotations on the others are kept. Deleting a
+              project permanently removes its cases and annotations, and the accounts on
+              it are left without a project until you assign them one in Access Settings.
             </DialogDescription>
           </DialogHeader>
 
@@ -137,7 +141,6 @@ export function ManageProjectsDialog({ open, onOpenChange, currentProjectId, onD
                 </TableHeader>
                 <TableBody>
                   {projects.map((p) => {
-                    const inUse = p.assignedCount > 0;
                     const isCurrent = p.id === currentProjectId;
                     return (
                       <TableRow key={p.id}>
@@ -176,12 +179,7 @@ export function ManageProjectsDialog({ open, onOpenChange, currentProjectId, onD
                             variant="ghost"
                             size="icon"
                             className="text-muted-foreground hover:text-destructive"
-                            disabled={inUse}
-                            title={
-                              inUse
-                                ? 'Move its accounts to another project (Access Settings) before deleting.'
-                                : `Delete ${p.fileName}`
-                            }
+                            title={`Delete ${p.fileName}`}
                             onClick={() => setPendingDelete(p)}
                           >
                             <Trash2 className="h-4 w-4" />
@@ -213,6 +211,22 @@ export function ManageProjectsDialog({ open, onOpenChange, currentProjectId, onD
               {pendingDelete?.taskCount === 1 ? '' : 's'} and every annotation on them.
               This cannot be undone.
             </AlertDialogDescription>
+            {pendingDelete && pendingDelete.assignedEmails.length > 0 && (
+              <div className="text-sm text-muted-foreground">
+                <p>These accounts are on it and will be left without a project:</p>
+                <ul className="mt-1 list-disc pl-5">
+                  {pendingDelete.assignedEmails.map((email) => (
+                    <li key={email} className="break-all">{email}</li>
+                  ))}
+                </ul>
+                {pendingDelete.id === ownProjectId && (
+                  <p className="mt-2">
+                    Your own account is one of them. Afterwards, open or upload another
+                    project to keep working.
+                  </p>
+                )}
+              </div>
+            )}
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>

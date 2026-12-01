@@ -697,10 +697,15 @@ export default function AnnotatePage() {
             open={manageProjectsOpen}
             onOpenChange={setManageProjectsOpen}
             currentProjectId={shownProjectId}
-            onDeleted={() => {
+            ownProjectId={myProjectId}
+            onDeleted={(deletedId) => {
                 void refreshProjects();
-                // If the project being reviewed was deleted, leave Reviewer Mode.
-                if (reviewMode && reviewProjectId != null) handleReviewExit();
+                // If the project being reviewed was deleted, leave Reviewer Mode
+                // (that reloads the admin's own project, too).
+                if (reviewMode && reviewProjectId === deletedId) handleReviewExit();
+                // If it was the admin's own project, they are now on none: show
+                // the upload screen.
+                else if (deletedId === myProjectId) void loadProject();
             }}
             onOpenProject={(id) => void switchProject(id)}
         />
