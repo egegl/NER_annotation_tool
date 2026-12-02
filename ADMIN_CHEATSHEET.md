@@ -44,7 +44,7 @@ Accounts and config must exist before the upload.
 - **Access Settings → Project** column: move any account to another existing project.
 - **Manage projects…**: Open or delete. Deleting a project leaves the accounts on it without a project; reassign them in Access Settings.
 - Annotators see one project, the one you put them on.
-- You only see projects you uploaded (or are on). Other admins' show as "Another admin's project".
+- You only see projects you uploaded or were added to (each one stays in your switcher after you move on). Other admins' show as "Another admin's project".
 
 ## Annotating
 

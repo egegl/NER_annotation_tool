@@ -19,8 +19,8 @@ const handle = (error: unknown) => {
 };
 
 /**
- * Admin only: the projects this admin can see (their own uploads, plus the one
- * they are on), for the switcher and the Reviewer Mode / Export pickers, plus
+ * Admin only: the projects this admin can see (their own uploads, plus every
+ * one they have been put on), for the switcher and the Reviewer Mode / Export pickers, plus
  * the id of their current project so the pickers can default to it.
  */
 export async function GET() {

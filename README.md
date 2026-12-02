@@ -54,8 +54,9 @@ The top bar reads left to right as project, mode, actions, account:
   project picker per account, so an annotator can be moved to any existing
   project without uploading anything.
 
-Each admin sees only the projects they uploaded, plus the one they are on (when
-another admin assigned them). The server enforces this on every project route
+Each admin sees only the projects they uploaded, plus every project another
+admin has put them on (kept after they switch away, so an admin added to two
+projects can move between both). The server enforces this on every project route
 (switching, review, export, config, delete), so another admin's file names,
 cases and annotations never reach the browser; in account lists their projects
 show as "Another admin's project". New admin accounts start on no project. Old

@@ -142,6 +142,20 @@ const initSchema = (database: Database.Database) => {
       database.prepare(`UPDATE users SET project_id = ? WHERE project_id IS NULL`).run(existing.id);
     }
   }
+
+  // Every project an account has ever been put on. An account works on one
+  // project at a time (users.project_id), but an admin added to several of
+  // another admin's projects keeps seeing all of them in the switcher. Rows go
+  // away with the project or the account.
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS project_access (
+      project_id INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+      user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      PRIMARY KEY (project_id, user_id)
+    );
+    INSERT OR IGNORE INTO project_access (project_id, user_id)
+      SELECT project_id, id FROM users WHERE project_id IS NOT NULL;
+  `);
 };
 
 /** Lazily open (and initialise) the shared database connection. */

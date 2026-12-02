@@ -74,15 +74,24 @@ export interface ProjectListItem {
 // Admin visibility: each admin sees only their own projects
 // ---------------------------------------------------------------------------
 //
-// An admin sees a project when they uploaded it (created_by), or when they are
-// currently assigned to it (another admin put them on it). Projects with no
-// recorded creator predate per-admin ownership and stay visible to every admin,
-// since nobody could manage them otherwise. Every admin route that takes a
-// project id checks this, so another admin's file names, cases and
-// annotations never reach the client.
+// An admin sees a project when they uploaded it (created_by), or when they have
+// been put on it (another admin assigned them, recorded in project_access), even
+// after moving to another project. Projects with no recorded creator predate
+// per-admin ownership and stay visible to every admin, since nobody could
+// manage them otherwise. Every admin route that takes a project id checks this,
+// so another admin's file names, cases and annotations never reach the client.
 
 const VISIBLE_TO_ADMIN = `(p.created_by = @email OR p.created_by IS NULL
-  OR p.id = (SELECT project_id FROM users WHERE id = @userId))`;
+  OR p.id = (SELECT project_id FROM users WHERE id = @userId)
+  OR p.id IN (SELECT project_id FROM project_access WHERE user_id = @userId))`;
+
+/** Remember that these accounts were put on this project (see project_access). */
+const recordAccess = (projectId: number, userIds: number[]): void => {
+  const insert = getDb().prepare(
+    'INSERT OR IGNORE INTO project_access (project_id, user_id) SELECT ?, id FROM users WHERE id = ?',
+  );
+  for (const uid of userIds) insert.run(projectId, uid);
+};
 
 /** Whether this admin may see and manage the project. */
 export const canAdminSeeProject = (admin: SessionUser, projectId: number): boolean =>
@@ -162,6 +171,7 @@ export const createProjectAndAssign = (
     if (assignUserIds.length > 0) {
       const assign = db.prepare('UPDATE users SET project_id = ? WHERE id = ?');
       for (const uid of assignUserIds) assign.run(projectId, uid);
+      recordAccess(projectId, assignUserIds);
     }
     return projectId;
   });
@@ -203,6 +213,7 @@ export const appendTasksAndAssign = (
 
     const assign = db.prepare('UPDATE users SET project_id = ? WHERE id = ?');
     for (const uid of assignUserIds) assign.run(projectId, uid);
+    recordAccess(projectId, assignUserIds);
     return start + cases.length;
   });
   return tx();
@@ -239,6 +250,7 @@ export const assignUserToProject = (userId: number, projectId: number | null): v
     .prepare('UPDATE users SET project_id = ? WHERE id = ?')
     .run(projectId, userId);
   if (result.changes === 0) throw new Error('That account no longer exists.');
+  if (projectId != null) recordAccess(projectId, [userId]);
 };
 
 /** Update one project's labeling config (keeps its tasks + annotations intact). */
