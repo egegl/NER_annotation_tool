@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
-import { FileDown, FolderOpen, Pencil, ChevronLeft, ChevronRight, FileText, UploadCloud, LogOut, Settings2, Check, Users, SkipForward, ClipboardCheck } from 'lucide-react';
+import { FileDown, FolderOpen, Pencil, ChevronLeft, ChevronRight, FileText, UploadCloud, LogOut, Settings2, Check, AlertTriangle, Users, SkipForward, ClipboardCheck } from 'lucide-react';
 import { Badge } from "@/components/ui/badge";
 import { Annotator } from '@/components/app/annotator';
 import { ProjectSettingsDialog } from '@/components/app/ProjectSettingsDialog';
@@ -46,6 +46,18 @@ import { cn } from '@/lib/utils';
 import { api } from '@/lib/basePath';
 import { chunkByJsonSize, readJson } from '@/lib/http';
 import defaultLabeling from '@/config/labeling.json';
+
+/** localStorage key for one account's answers the server has not stored. */
+const unsavedKey = (email: string) => `bozlabtool:unsaved:${email}`;
+
+/** That account's kept answers, keyed by task id ({} when none or unreadable). */
+const readKept = (email: string): Record<string, AnnotationResult[]> => {
+    try {
+        return JSON.parse(localStorage.getItem(unsavedKey(email)) || '{}');
+    } catch {
+        return {};
+    }
+};
 
 /** Case data per upload request. The gateway's nginx rejects bodies over 1 MB
  * by default; this leaves room for the labeling config and keywords that ride
@@ -82,6 +94,12 @@ export default function AnnotatePage() {
     const [conflictsOnly, setConflictsOnly] = useState(true);
     const [showSaved, setShowSaved] = useState(false);
     const savedTimer = useRef<ReturnType<typeof setTimeout>>();
+    // Answers the server did not store (signed out, server down, network). They
+    // stay here and in this browser's localStorage until a save goes through,
+    // and the page says so instead of failing silently.
+    const unsaved = useRef(new Map<number, AnnotationResult[]>());
+    const userRef = useRef<string | null>(null);
+    const [saveProblem, setSaveProblem] = useState<{ count: number; signedOut: boolean; message: string } | null>(null);
     // Debounced saves, one timer per task: moving to the next case must not
     // cancel a save that is still waiting for the case just left. The results
     // ride along so a project switch can send them at once (flushPendingSaves).
@@ -169,6 +187,22 @@ export default function AnnotatePage() {
                 }
                 const me = await readJson(meRes);
                 setUser(me.email);
+                userRef.current = me.email;
+                // Answers kept from an earlier failed save (e.g. before signing in
+                // again) go to the server before this account's answers load.
+                const kept = readKept(me.email);
+                for (const [taskId, results] of Object.entries(kept)) {
+                    unsaved.current.set(Number(taskId), results);
+                }
+                for (const [taskId, results] of Array.from(unsaved.current)) {
+                    const problem = await putAnnotation(taskId, results);
+                    if (problem) {
+                        setSaveProblem({ count: unsaved.current.size, ...problem });
+                        break;
+                    }
+                    unsaved.current.delete(taskId);
+                }
+                keepUnsaved();
                 setRole(me.role === 'admin' ? 'admin' : 'annotator');
                 await Promise.all([loadProject(), me.role === 'admin' ? refreshProjects() : null]);
             } catch (error) {
@@ -179,6 +213,18 @@ export default function AnnotatePage() {
             }
         })();
     }, [router, loadProject, refreshProjects]);
+
+    // Leaving with answers not yet stored asks first.
+    useEffect(() => {
+        const warn = (e: BeforeUnloadEvent) => {
+            if (unsaved.current.size > 0 || saveTimers.current.size > 0) {
+                e.preventDefault();
+                e.returnValue = '';
+            }
+        };
+        window.addEventListener('beforeunload', warn);
+        return () => window.removeEventListener('beforeunload', warn);
+    }, []);
 
     useEffect(() => () => {
         clearTimeout(savedTimer.current);
@@ -192,19 +238,61 @@ export default function AnnotatePage() {
         savedTimer.current = setTimeout(() => setShowSaved(false), 2000);
     };
 
-    /** Persist one task's results for the current user (server keys it by session). */
-    const saveAnnotation = useCallback(async (taskId: number, results: AnnotationResult[]) => {
+    /** Mirror the unsaved answers into localStorage, per account, so they
+     * survive signing in again or reloading the page. */
+    const keepUnsaved = () => {
+        if (!userRef.current) return;
+        const key = unsavedKey(userRef.current);
+        try {
+            if (unsaved.current.size === 0) localStorage.removeItem(key);
+            else localStorage.setItem(key, JSON.stringify(Object.fromEntries(unsaved.current)));
+        } catch {
+            // Storage full or blocked: the banner still shows, the copy in memory stays.
+        }
+    };
+
+    /** PUT one task's results. Returns null when stored, else why not. */
+    const putAnnotation = async (taskId: number, results: AnnotationResult[]) => {
         try {
             const res = await fetch(api('/api/annotations'), {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ taskId, results }),
             });
-            if (res.ok) flashSaved();
+            if (res.ok) return null;
+            const message = await readJson(res).then(() => `Request failed (HTTP ${res.status}).`, (e: Error) => e.message);
+            return { signedOut: res.status === 401, message };
         } catch (error) {
             console.error('Could not save annotation', error);
+            return { signedOut: false, message: 'The annotation server could not be reached.' };
         }
+    };
+
+    /** Persist one task's results for the current user (server keys it by session).
+     * A failed save is kept and shown; a stored one also resends any kept earlier. */
+    const saveAnnotation = useCallback(async (taskId: number, results: AnnotationResult[]) => {
+        const problem = await putAnnotation(taskId, results);
+        if (problem) {
+            unsaved.current.set(taskId, results);
+            keepUnsaved();
+            setSaveProblem({ count: unsaved.current.size, ...problem });
+            return;
+        }
+        unsaved.current.delete(taskId);
+        for (const [otherId, otherResults] of Array.from(unsaved.current)) {
+            if (await putAnnotation(otherId, otherResults)) break;
+            unsaved.current.delete(otherId);
+        }
+        keepUnsaved();
+        setSaveProblem((prev) => (unsaved.current.size === 0 ? null : prev && { ...prev, count: unsaved.current.size }));
+        flashSaved();
     }, []);
+
+    /** Resend every kept answer now (the banner's Try again). */
+    const retryUnsaved = async () => {
+        const first = Array.from(unsaved.current)[0];
+        if (first) await saveAnnotation(first[0], first[1]);
+    };
 
     const handleResultsChange = (results: AnnotationResult[]) => {
         setData((prev) => prev.map((c, i) => (i === currentIndex ? { ...c, results } : c)));
@@ -1072,6 +1160,34 @@ export default function AnnotatePage() {
             >
                 <Check className="h-3.5 w-3.5 text-green-600" /> Saved
             </div>
+
+            {saveProblem && (
+                <div
+                    role="alert"
+                    className="fixed bottom-4 left-1/2 z-30 flex w-[min(40rem,calc(100%-2rem))] -translate-x-1/2 items-start gap-3 rounded-md border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900 shadow-md"
+                >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                    <div className="flex-1">
+                        <p className="font-medium">
+                            {saveProblem.count === 1 ? 'One case has' : `${saveProblem.count} cases have`} not been saved.
+                        </p>
+                        <p>
+                            {saveProblem.signedOut
+                                ? 'You have been signed out. Please sign in again; the answers kept in this browser are sent as soon as you do.'
+                                : `${saveProblem.message} The answers are kept in this browser and sent with your next save.`}
+                        </p>
+                    </div>
+                    {saveProblem.signedOut ? (
+                        <Button size="sm" variant="outline" className="shrink-0" onClick={() => router.push('/')}>
+                            Sign in again
+                        </Button>
+                    ) : (
+                        <Button size="sm" variant="outline" className="shrink-0" onClick={retryUnsaved}>
+                            Try again
+                        </Button>
+                    )}
+                </div>
+            )}
         </div>
     );
 }
