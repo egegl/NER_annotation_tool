@@ -5,7 +5,7 @@ import type { ObjectTag, RegionResult } from '@/types';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { findOption, labelsControlsFor, nerHeaderNodeFor, resolveObjectValue } from '@/lib/labelConfig';
+import { cssStyle, findOption, labelsControlsFor, nerHeaderNodeFor, resolveObjectValue } from '@/lib/labelConfig';
 import { findKeywordMatches, KEYWORD_SPANS_KEY, type Interval } from '@/lib/highlight';
 import { useAnnotator } from './context';
 import { LabelsControl } from './LabelsControl';
@@ -390,7 +390,7 @@ export function TextObject({ object, pane }: { object: ObjectTag; pane?: TextPan
           pane === 'fill' && 'xl:max-h-none xl:min-h-[6rem]',
           pane === 'primary' && 'xl:min-h-0 xl:max-h-[40vh]',
         )}
-        style={{ whiteSpace: 'pre-wrap', fontSize: '14px', lineHeight: 1.5 }}
+        style={{ whiteSpace: 'pre-wrap', fontSize: '14px', lineHeight: 1.5, ...cssStyle(object.style) }}
       >
         {renderText()}
       </div>

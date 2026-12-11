@@ -6,7 +6,7 @@ import { isRegion } from '@/types';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { findOption, labelsControlsFor, nerHeaderNodeFor, resolveObjectValue } from '@/lib/labelConfig';
+import { cssStyle, findOption, labelsControlsFor, nerHeaderNodeFor, resolveObjectValue } from '@/lib/labelConfig';
 import { segmentLayers, type Interval } from '@/lib/highlight';
 import { annotatorFill, OVERLAP_FILL } from '@/lib/review';
 import { useAnnotator } from '../controls/context';
@@ -296,7 +296,7 @@ export function ReviewTextObject({
         ref={ref}
         onMouseUp={handleMouseUp}
         className="p-4 border rounded-md min-h-[8rem] max-h-[60vh] w-full overflow-auto"
-        style={{ whiteSpace: 'pre-wrap' }}
+        style={{ whiteSpace: 'pre-wrap', ...cssStyle(object.style) }}
       >
         {renderText()}
       </div>

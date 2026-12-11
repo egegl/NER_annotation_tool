@@ -31,6 +31,7 @@ Accounts and config must exist before the upload.
 - LLM-generated Label Studio XML works 1:1. Save is greyed out while the config is invalid.
 - In a `dialogue="true"` text, `**words**` show in bold (the asterisks stay hidden).
 - `<View style="...">` takes Label Studio's CSS, e.g. `display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0.75rem` puts the `<Text>`s inside it side by side.
+- `<Text style="...">` styles that text's box, e.g. `padding: 0.5rem 0.75rem; min-height: 0` for a tighter box.
 
 ## Upload
 
