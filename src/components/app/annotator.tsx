@@ -38,8 +38,8 @@ const DOC_CONTROL_TAGS = new Set(['Choices', 'TextArea', 'Rating']);
 const TEXT_SIDE_TAGS = new Set(['Text', 'Labels', 'Relations']);
 
 /** From this many document-level questions on, the annotator is in question
- * mode: each question is one compact row, the rows take keyboard answers, and
- * on wide screens the text stays pinned beside them instead of above them. */
+ * mode: each question is one compact row, choice hotkeys and the case keys
+ * work, and on wide screens the text stays pinned beside them instead of above them. */
 const QUESTION_MODE_MIN = 3;
 
 /** A document-level control with the <Header> that titles it, if any. */
@@ -129,18 +129,10 @@ const planLayout = (config: ParsedConfig) => {
     questionMode,
     split,
     paneOf,
-    /** Questions a key press can answer, in document order. */
-    keyable: questions.filter((q) => q.control.type !== 'TextArea'),
+    /** Choice questions, which a choice's hotkey can answer. */
+    keyable: questions.filter((q) => q.control.type === 'Choices'),
   };
 };
-
-function Key({ children }: { children: React.ReactNode }) {
-  return (
-    <kbd className="rounded border bg-muted px-1 font-sans text-[0.7rem] leading-4 text-foreground">
-      {children}
-    </kbd>
-  );
-}
 
 export function Annotator({ caseData, config, onChange, adminKeywords = '', previewMode = false, nav }: AnnotatorProps) {
   if (!config.valid) {
@@ -179,58 +171,23 @@ function AnnotatorBody({ nav }: { nav?: AnnotatorNav }) {
   const { questionMode, keyable } = plan;
   // Keyboard answers and the pinned text are for the annotator, not the preview.
   const interactive = questionMode && !previewMode;
-  const rootRef = useRef<HTMLDivElement>(null);
-  // Per-browser: with hints folded away only the active question shows its hint.
-  const [showHints, setShowHints] = useLocalStorageState<boolean>('bmi.questionHints', true);
-  const anyHint = plan.questions.some((q) => q.header?.attrs.hint);
 
   const controlByName = (name?: string) =>
     config.controls.find((c) => c.name === name);
   const objectByName = (name?: string) =>
     config.objects.find((o) => o.name === name);
 
-  const isAnswered = (name: string) => getDocResult(name) !== undefined;
-  const answeredKey = keyable.map((q) => (isAnswered(q.control.name) ? '1' : '0')).join('');
-
-  // The question the next key press answers: the first open one to start with.
-  const [active, setActive] = useState<string | null>(() =>
-    interactive ? keyable.find((q) => !isAnswered(q.control.name))?.control.name ?? null : null,
-  );
-
-  // When the active question gets its answer, move on to the next open one.
-  // A question that allows several choices stays active.
-  const lastAnswered = useRef(answeredKey);
-  useEffect(() => {
-    const before = lastAnswered.current;
-    lastAnswered.current = answeredKey;
-    if (!interactive || active === null) return;
-    const i = keyable.findIndex((q) => q.control.name === active);
-    if (i < 0 || before[i] !== '0' || answeredKey[i] !== '1') return;
-    if (keyable[i].control.type === 'Choices' && keyable[i].control.choice === 'multiple') return;
-    const next =
-      keyable.find((_, j) => j > i && answeredKey[j] === '0') ??
-      keyable.find((_, j) => answeredKey[j] === '0');
-    if (next) setActive(next.control.name);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [answeredKey]);
-
-  // A new case starts at the top of the page, then follows the active question.
+  // A new case starts at the top of the page.
   useEffect(() => {
     if (interactive) window.scrollTo({ top: 0 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => {
-    if (!interactive || active === null) return;
-    rootRef.current
-      ?.querySelector(`[data-question="${CSS.escape(active)}"]`)
-      ?.scrollIntoView({ block: 'nearest' });
-  }, [interactive, active]);
 
-  // Keyboard: a digit (or a choice's own hotkey) answers the active question,
-  // the arrows move between questions and cases, Enter goes to the next
-  // unannotated case. Typing in a field or a dialog is left alone.
-  const live = useRef({ active, keyable, nav, getDocResult, setDocResult });
-  live.current = { active, keyable, nav, getDocResult, setDocResult };
+  // Keyboard: a choice's own hotkey (<Choice hotkey="a">) picks it, the left
+  // and right arrows move between cases, Enter goes to the next unannotated
+  // case. Typing in a field or a dialog is left alone.
+  const live = useRef({ keyable, nav, getDocResult, setDocResult });
+  live.current = { keyable, nav, getDocResult, setDocResult };
   useEffect(() => {
     if (!interactive) return;
     const onKey = (e: KeyboardEvent) => {
@@ -245,61 +202,22 @@ function AnnotatorBody({ nav }: { nav?: AnnotatorNav }) {
         return;
       }
       const s = live.current;
-      // A key that gives a question its first answer moves on at once, in this
-      // same key press, so the next key lands on the next open question.
-      const moveOn = (from: number) => {
-        const open = (q: Question) => s.getDocResult(q.control.name) === undefined;
-        const next =
-          s.keyable.find((q, j) => j > from && open(q)) ??
-          s.keyable.find((q, j) => j !== from && open(q));
-        if (!next) return;
-        s.active = next.control.name;
-        setActive(next.control.name);
-      };
-      const i = s.keyable.findIndex((q) => q.control.name === s.active);
-      const control = i >= 0 ? s.keyable[i].control : undefined;
       const letter = e.key.length === 1 ? e.key.toLowerCase() : '';
-      const digit = /^[1-9]$/.test(e.key) ? Number(e.key) : 0;
-
-      if (control?.type === 'Choices') {
-        const option =
-          (letter && control.options.find((o) => o.hotkey?.toLowerCase() === letter)) ||
-          (digit ? control.options[digit - 1] : undefined);
-        if (option) {
-          e.preventDefault();
-          const current = s.getDocResult(control.name)?.value.choices ?? [];
-          const choices =
-            control.choice !== 'multiple'
-              ? [option.value]
-              : current.includes(option.value)
-                ? current.filter((v) => v !== option.value)
-                : [...current, option.value];
-          s.setDocResult(control, { choices });
-          if (control.choice !== 'multiple' && current.length === 0) moveOn(i);
-          return;
-        }
-      }
-      if (control?.type === 'Rating' && digit && digit <= (control.maxRating ?? 5)) {
+      for (const { control } of letter ? s.keyable : []) {
+        const option = control.options.find((o) => o.hotkey?.toLowerCase() === letter);
+        if (!option) continue;
         e.preventDefault();
-        const first = s.getDocResult(control.name) === undefined;
-        s.setDocResult(control, { rating: digit });
-        if (first) moveOn(i);
-        return;
-      }
-      if (control && (e.key === 'Backspace' || e.key === 'Delete')) {
-        e.preventDefault();
-        s.setDocResult(control, control.type === 'Rating' ? { rating: 0 } : { choices: [] });
+        const current = s.getDocResult(control.name)?.value.choices ?? [];
+        const choices =
+          control.choice !== 'multiple'
+            ? [option.value]
+            : current.includes(option.value)
+              ? current.filter((v) => v !== option.value)
+              : [...current, option.value];
+        s.setDocResult(control, { choices });
         return;
       }
 
-      const step = e.key === 'ArrowDown' || letter === 'j' ? 1 : e.key === 'ArrowUp' || letter === 'k' ? -1 : 0;
-      if (step && s.keyable.length > 0) {
-        e.preventDefault();
-        const to = i < 0 ? (step > 0 ? 0 : s.keyable.length - 1) : Math.min(s.keyable.length - 1, Math.max(0, i + step));
-        s.active = s.keyable[to].control.name;
-        setActive(s.active);
-        return;
-      }
       const nav = s.nav;
       if (!nav) return;
       // The case changes before this key press returns, so a key typed right
@@ -330,54 +248,9 @@ function AnnotatorBody({ nav }: { nav?: AnnotatorNav }) {
   }
   const controlsWithHeaderMark = new Set(requiredHeaderFor.values());
 
-  const required = plan.questions.filter((q) => q.control.required);
-  const requiredDone = required.filter((q) => isAnswered(q.control.name)).length;
-
-  const legend = (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-2.5 pb-1 text-xs text-muted-foreground">
-      {interactive ? (
-        <span className="flex flex-wrap items-center gap-x-1 gap-y-1">
-          <Key>1</Key>
-          <Key>2</Key>
-          <span className="mr-2">answer</span>
-          <Key>↑</Key>
-          <Key>↓</Key>
-          <span className="mr-2">question</span>
-          {nav && (
-            <>
-              <Key>Enter</Key>
-              <span className="mr-2">next unannotated</span>
-              <Key>←</Key>
-              <Key>→</Key>
-              <span>case</span>
-            </>
-          )}
-        </span>
-      ) : (
-        <span />
-      )}
-      <span className="flex items-center gap-3">
-        {interactive && anyHint && (
-          <button
-            type="button"
-            className="underline-offset-2 hover:text-foreground hover:underline"
-            onClick={() => setShowHints((v) => !v)}
-          >
-            {showHints ? 'Hide hints' : 'Show hints'}
-          </button>
-        )}
-        {required.length > 0 && (
-          <span className={cn('tabular-nums', requiredDone === required.length && 'text-green-600 dark:text-green-400')}>
-            {requiredDone} / {required.length} required
-          </span>
-        )}
-      </span>
-    </div>
-  );
-
-  const controlBody = (c: ControlTag, isActive: boolean) =>
+  const controlBody = (c: ControlTag) =>
     c.type === 'Choices' ? (
-      <ChoicesControl control={c} keyHints={isActive} />
+      <ChoicesControl control={c} />
     ) : c.type === 'TextArea' ? (
       <TextAreaControl control={c} />
     ) : (
@@ -387,19 +260,12 @@ function AnnotatorBody({ nav }: { nav?: AnnotatorNav }) {
   /** One question as a row: its title and hint on the left, its answer on the right. */
   const renderQuestionRow = (q: Question, key: string) => {
     const c = q.control;
-    const isActive = interactive && active === c.name;
-    const hint = !interactive || showHints || isActive ? q.header?.attrs.hint : undefined;
-    const row = (
+    const hint = q.header?.attrs.hint;
+    return (
       <div
         key={key}
         data-question={c.name}
-        // On click, not on mouse down: making a row active can move the rows,
-        // and a button that moves under the pointer loses its click.
-        onClick={interactive && c.type !== 'TextArea' ? () => setActive(c.name) : undefined}
-        className={cn(
-          'flex scroll-mb-4 scroll-mt-20 flex-wrap items-start gap-x-4 gap-y-1.5 rounded-md px-2.5 py-1.5 ring-1 ring-inset',
-          isActive ? 'bg-primary/5 ring-primary/50' : 'ring-transparent hover:bg-muted/40',
-        )}
+        className="flex flex-wrap items-start gap-x-4 gap-y-1.5 px-2.5 py-1.5"
       >
         {(q.header || c.required) && (
           <div className="min-w-[11rem] flex-1">
@@ -411,16 +277,9 @@ function AnnotatorBody({ nav }: { nav?: AnnotatorNav }) {
           </div>
         )}
         <div className={c.type === 'TextArea' ? 'basis-full' : 'max-w-full shrink-0'}>
-          {controlBody(c, isActive)}
+          {controlBody(c)}
         </div>
       </div>
-    );
-    if (q !== plan.questions[0]) return row;
-    return (
-      <React.Fragment key={key}>
-        {legend}
-        {row}
-      </React.Fragment>
     );
   };
 
@@ -468,12 +327,12 @@ function AnnotatorBody({ nav }: { nav?: AnnotatorNav }) {
         // The "Required" tag renders next to the question <Header> when there is
         // one; otherwise it falls back to just above the control.
         if (controlsWithHeaderMark.has(q.control)) {
-          return <React.Fragment key={key}>{controlBody(q.control, false)}</React.Fragment>;
+          return <React.Fragment key={key}>{controlBody(q.control)}</React.Fragment>;
         }
         return (
           <div key={key} className="space-y-1.5">
             <RequiredMark control={q.control} />
-            {controlBody(q.control, false)}
+            {controlBody(q.control)}
           </div>
         );
       }
@@ -505,7 +364,7 @@ function AnnotatorBody({ nav }: { nav?: AnnotatorNav }) {
   );
 
   return (
-    <div ref={rootRef} className="contents">
+    <div className="contents">
       <Card className="shadow-lg">
         <CardContent className="p-3 space-y-3">
           {plan.split && !previewMode ? (

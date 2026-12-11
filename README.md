@@ -94,13 +94,10 @@ A config with three or more document-level questions (`<Choices>`, `<Rating>` or
   `Name:` is a turn, with a gap above it and the name in that speaker's colour.
 - Each question is one row. The `<Header>` right before a control is its title,
   and an optional `hint="..."` on that header is shown under the title in small
-  print. "Hide hints" folds the hints away except on the active question.
-- The active question is highlighted and takes key presses: `1` to `9` pick a
-  choice by position (or set a rating), and a `<Choice hotkey="y">` adds its own
-  key. A first answer moves on to the next open question. `↑` `↓` (or `k` `j`)
-  move between questions, `Backspace` clears the answer, `←` `→` change the
-  case, and `Enter` goes to the next unannotated case. Keys are ignored while
-  typing in a field or with a dialog open.
+  print.
+- Keys: a `<Choice hotkey="y">` picks that choice, `←` `→` change the case, and
+  `Enter` goes to the next unannotated case. Keys are ignored while typing in a
+  field or with a dialog open.
 
 Configs with fewer questions look and behave as before.
 
