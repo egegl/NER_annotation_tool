@@ -8,6 +8,7 @@ import type {
   ParsedConfig,
 } from '@/types';
 import { isRegion } from '@/types';
+import type { CSSProperties } from 'react';
 import { generateColor, parseColor } from '@/lib/color';
 
 const OBJECT_TAGS = new Set(['Text']);
@@ -38,6 +39,22 @@ const toConfigNode = (el: Element): ConfigNode => ({
   attrs: attrsOf(el),
   children: Array.from(el.children).map(toConfigNode),
 });
+
+/** A Label Studio `style` attribute ("display: grid; gap: 1rem") as React style. */
+export const cssStyle = (css?: string): CSSProperties | undefined => {
+  if (!css) return undefined;
+  const style: Record<string, string> = {};
+  for (const decl of css.split(';')) {
+    const at = decl.indexOf(':');
+    if (at < 0) continue;
+    const prop = decl.slice(0, at).trim();
+    const value = decl.slice(at + 1).trim();
+    if (!prop || !value) continue;
+    const key = prop.startsWith('--') ? prop : prop.replace(/-([a-z])/g, (_m, c) => c.toUpperCase());
+    style[key] = value;
+  }
+  return style;
+};
 
 /** Replace `$field` tokens in a Text value with values from the data row. */
 export const resolveObjectValue = (
@@ -149,6 +166,7 @@ export const parseLabelConfig = (xml: string): ParsedConfig => {
         name: node.attrs.name ?? '',
         value: node.attrs.value ?? '',
         dialogue: node.attrs.dialogue === 'true',
+        style: node.attrs.style,
       });
     } else if (CONTROL_TAGS.has(node.tag)) {
       const control = buildControl(node, colorAt);

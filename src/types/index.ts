@@ -84,6 +84,8 @@ export interface ObjectTag {
   /** `dialogue="true"`: lines that open with "Name:" are turns, and each
    * speaker's name is set off in its own colour. */
   dialogue?: boolean;
+  /** Label Studio-style CSS for the text box, e.g. "padding: 0.5rem; min-height: 0". */
+  style?: string;
 }
 
 export type ControlType =

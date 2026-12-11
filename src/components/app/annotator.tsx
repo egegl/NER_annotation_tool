@@ -13,7 +13,7 @@ import { RatingControl } from './controls/RatingControl';
 import { RelationsControl } from './controls/RelationsControl';
 import { RegionPanel } from './controls/RegionPanel';
 import { RequiredMark } from './controls/RequiredMark';
-import { nerHeaderNodeFor } from '@/lib/labelConfig';
+import { cssStyle, nerHeaderNodeFor } from '@/lib/labelConfig';
 import { useLocalStorageState } from '@/hooks/useLocalStorageState';
 
 /** Case navigation the page lends to the keyboard shortcuts. */
@@ -132,22 +132,6 @@ const planLayout = (config: ParsedConfig) => {
     /** Questions a key press can answer, in document order. */
     keyable: questions.filter((q) => q.control.type !== 'TextArea'),
   };
-};
-
-/** A Label Studio `style` attribute ("display: grid; gap: 1rem") as React style. */
-const cssStyle = (css?: string): React.CSSProperties | undefined => {
-  if (!css) return undefined;
-  const style: Record<string, string> = {};
-  for (const decl of css.split(';')) {
-    const at = decl.indexOf(':');
-    if (at < 0) continue;
-    const prop = decl.slice(0, at).trim();
-    const value = decl.slice(at + 1).trim();
-    if (!prop || !value) continue;
-    const key = prop.startsWith('--') ? prop : prop.replace(/-([a-z])/g, (_m, c) => c.toUpperCase());
-    style[key] = value;
-  }
-  return style;
 };
 
 function Key({ children }: { children: React.ReactNode }) {
