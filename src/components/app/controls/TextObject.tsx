@@ -1,35 +1,14 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import type { ObjectTag, RegionResult } from '@/types';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
-import { Slider } from '@/components/ui/slider';
-import {
-  Search,
-  ChevronUp,
-  ChevronDown,
-  X,
-  Type as TypeIcon,
-  Highlighter,
-} from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { findOption, labelsControlsFor, nerHeaderNodeFor, resolveObjectValue } from '@/lib/labelConfig';
-import { useLocalStorageState } from '@/hooks/useLocalStorageState';
-import { findMatches, findKeywordMatches, parseTerms, KEYWORD_SPANS_KEY, type Interval } from '@/lib/highlight';
+import { findKeywordMatches, KEYWORD_SPANS_KEY, type Interval } from '@/lib/highlight';
 import { useAnnotator } from './context';
 import { LabelsControl } from './LabelsControl';
-
-interface ReadingPrefs {
-  fontSize: number;
-  lineHeight: number;
-  /** Max line width in `ch`, or null for full width. */
-  maxWidth: number | null;
-}
-
-const DEFAULT_PREFS: ReadingPrefs = { fontSize: 14, lineHeight: 1.5, maxWidth: null };
 
 /** Render a literal slice of the note text, inserting a visual line break after
  * any run of 3+ consecutive spaces (clinical exports often use runs of spaces
@@ -87,31 +66,17 @@ export function TextObject({ object, pane }: { object: ObjectTag; pane?: TextPan
 
   const ref = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [selection, setSelection] = useState<{ start: number; end: number; text: string } | null>(null);
-
-  // --- search + reading prefs + keyword watchlist (per-browser) ---
-  const [query, setQuery] = useState('');
-  const [currentMatch, setCurrentMatch] = useState(0);
-  const [prefs, setPrefs] = useLocalStorageState<ReadingPrefs>('bmi.readingPrefs', DEFAULT_PREFS);
-  const [watchlistRaw, setWatchlistRaw] = useLocalStorageState<string>('bmi.watchlist', '');
-  const personalTerms = useMemo(() => parseTerms(watchlistRaw), [watchlistRaw]);
-  // Admin-set keywords are always highlighted; the annotator's own terms add to
-  // them. De-duplicated (case-insensitively) so admin terms aren't underlined twice.
-  const watchTerms = useMemo(() => {
-    const seen = new Set(adminKeywords.map((t) => t.toLowerCase()));
-    return [...adminKeywords, ...personalTerms.filter((t) => !seen.has(t.toLowerCase()))];
-  }, [adminKeywords, personalTerms]);
 
   const text = resolveObjectValue(object.value, caseData.data);
   const spans = spanRegionsFor(object.name);
   const myLabelControls = labelsControlsFor(config, object.name);
-  // The NER section header (if any) rides with the label bank, below the toolbar.
+  // The NER section header (if any) rides with the label bank, above the text.
   const nerHeader = nerHeaderNodeFor(config, object.name)?.attrs.value;
 
   // Validated, non-overlapping label spans (used for both rendering and as the
-  // exclusion mask for search/keyword highlights).
+  // exclusion mask for keyword highlights).
   const validSpans = useMemo(() => {
     const sorted = [...spans].sort((a, b) => (a.value.start ?? 0) - (b.value.start ?? 0));
     const out: RegionResult[] = [];
@@ -131,13 +96,9 @@ export function TextObject({ object, pane }: { object: ObjectTag; pane?: TextPan
     [validSpans],
   );
 
-  const searchMatches = useMemo(
-    () => (previewMode ? [] : findMatches(text, query, regionIntervals)),
-    [previewMode, text, query, regionIntervals],
-  );
   const keywordMatches = useMemo(
-    () => (previewMode ? [] : findKeywordMatches(text, watchTerms, regionIntervals)),
-    [previewMode, text, watchTerms, regionIntervals],
+    () => (previewMode ? [] : findKeywordMatches(text, adminKeywords, regionIntervals)),
+    [previewMode, text, adminKeywords, regionIntervals],
   );
   // Keyword spans baked in at import time (from `####keyword####` markers or the
   // exact/fuzzy match columns). Stored as character offsets into this exact
@@ -166,7 +127,7 @@ export function TextObject({ object, pane }: { object: ObjectTag; pane?: TextPan
       )
       .filter((s) => !regionIntervals.some((r) => s.start < r.end && s.end > r.start));
   }, [previewMode, caseData.data, text.length, regionIntervals]);
-  // Union of import-time marker spans and the live watchlist matches, collapsed
+  // Union of import-time marker spans and the project keyword matches, collapsed
   // to non-overlapping intervals (leftmost, longest-wins) so each character is
   // underlined once even where the two sources agree.
   const keywordHighlights = useMemo<Interval[]>(() => {
@@ -183,50 +144,6 @@ export function TextObject({ object, pane }: { object: ObjectTag; pane?: TextPan
     }
     return out;
   }, [markerSpans, keywordMatches]);
-
-  // Reset / clamp the active match as the query or matches change.
-  useEffect(() => setCurrentMatch(0), [query]);
-  useEffect(() => {
-    setCurrentMatch((c) => (searchMatches.length === 0 ? 0 : Math.min(c, searchMatches.length - 1)));
-  }, [searchMatches.length]);
-
-  // Scroll the active match into view within the (capped, scrollable) note box.
-  useEffect(() => {
-    if (!query || searchMatches.length === 0) return;
-    const el = ref.current?.querySelector('[data-current-match="true"]');
-    el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }, [currentMatch, query, searchMatches.length]);
-
-  // Intercept Ctrl/Cmd-F to focus our in-note search instead of the browser's,
-  // which behaves poorly inside a scroll container.
-  useEffect(() => {
-    if (previewMode) return;
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [previewMode]);
-
-  const goToMatch = (delta: number) => {
-    if (searchMatches.length === 0) return;
-    setCurrentMatch((c) => (c + delta + searchMatches.length) % searchMatches.length);
-  };
-
-  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      goToMatch(e.shiftKey ? -1 : 1);
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      setQuery('');
-      searchInputRef.current?.blur();
-    }
-  };
 
   const handleMouseUp = () => {
     const sel = window.getSelection();
@@ -310,43 +227,53 @@ export function TextObject({ object, pane }: { object: ObjectTag; pane?: TextPan
     return out;
   }, [object.dialogue, text]);
 
-  /** Render plain (unlabelled) text [from, to), overlaying search + keyword marks. */
+  // Dialogue texts: **bold**. The asterisks stay in the text, hidden, so
+  // offsets into the text stay what they were.
+  const boldMarks = useMemo<Interval[]>(() => {
+    if (!object.dialogue) return [];
+    return [...text.matchAll(/\*\*([^*\n]+)\*\*/g)].map((m) => ({
+      start: m.index,
+      end: m.index + m[0].length,
+    }));
+  }, [object.dialogue, text]);
+
+  /** Text [from, to) with the bold of `boldMarks`: hidden asterisks, bold inside. */
+  const slice = (from: number, to: number, key: string): React.ReactNode[] => {
+    const cuts = new Set([from, to]);
+    for (const b of boldMarks) {
+      for (const p of [b.start, b.start + 2, b.end - 2, b.end]) if (p > from && p < to) cuts.add(p);
+    }
+    const points = [...cuts].sort((x, y) => x - y);
+    return points.slice(1).flatMap((end, i) => {
+      const start = points[i];
+      const nodes = withLineBreaks(text.substring(start, end), `${key}-${start}`);
+      const b = boldMarks.find((m) => start >= m.start && end <= m.end);
+      if (!b) return nodes;
+      if (start < b.start + 2 || end > b.end - 2) {
+        return <span key={`${key}-h${start}`} className="hidden">{nodes}</span>;
+      }
+      return <strong key={`${key}-b${start}`} className="font-semibold">{nodes}</strong>;
+    });
+  };
+
+  /** Render plain (unlabelled) text [from, to), overlaying keyword and speaker marks. */
   const renderPlain = (from: number, to: number): React.ReactNode[] => {
     const inRange = (iv: Interval) => iv.start >= from && iv.end <= to;
-    const sMarks = searchMatches
-      .map((iv, idx) => ({ ...iv, idx, kind: 'search' as const }))
-      .filter(inRange);
     const kMarks = keywordHighlights
       .filter(inRange)
-      // Search highlights win over keyword/marker highlights where they overlap.
-      .filter((k) => !searchMatches.some((s) => k.start < s.end && k.end > s.start))
-      .map((k) => ({ ...k, idx: -1, kind: 'keyword' as const }));
+      .map((k) => ({ ...k, kind: 'keyword' as const }));
     const pMarks = speakerMarks
       .filter(inRange)
-      .filter((p) => ![...sMarks, ...kMarks].some((o) => p.start < o.end && p.end > o.start))
-      .map((p) => ({ ...p, idx: -1, kind: 'speaker' as const }));
-    const marks = [...sMarks, ...kMarks, ...pMarks].sort((a, b) => a.start - b.start);
+      .filter((p) => !kMarks.some((o) => p.start < o.end && p.end > o.start))
+      .map((p) => ({ ...p, kind: 'speaker' as const }));
+    const marks = [...kMarks, ...pMarks].sort((a, b) => a.start - b.start);
 
     const nodes: React.ReactNode[] = [];
     let cur = from;
     for (const mk of marks) {
-      if (mk.start > cur) nodes.push(...withLineBreaks(text.substring(cur, mk.start), `p-${cur}`));
+      if (mk.start > cur) nodes.push(...slice(cur, mk.start, `p-${cur}`));
       const content = text.substring(mk.start, mk.end);
-      if (mk.kind === 'search') {
-        const isCur = mk.idx === currentMatch;
-        nodes.push(
-          <mark
-            key={`s-${mk.start}`}
-            data-current-match={isCur || undefined}
-            className={cn(
-              'rounded-sm text-black',
-              isCur ? 'bg-amber-400 ring-2 ring-amber-500' : 'bg-yellow-200',
-            )}
-          >
-            {withLineBreaks(content, `s-${mk.start}`)}
-          </mark>,
-        );
-      } else if (mk.kind === 'speaker') {
+      if (mk.kind === 'speaker') {
         // inline-block so the gap above a new turn can be a margin.
         nodes.push(
           <span
@@ -362,13 +289,13 @@ export function TextObject({ object, pane }: { object: ObjectTag; pane?: TextPan
             key={`k-${mk.start}`}
             className="rounded-sm bg-transparent text-inherit underline decoration-2 decoration-sky-500 underline-offset-2"
           >
-            {withLineBreaks(content, `k-${mk.start}`)}
+            {slice(mk.start, mk.end, `k-${mk.start}`)}
           </mark>,
         );
       }
       cur = mk.end;
     }
-    if (cur < to) nodes.push(...withLineBreaks(text.substring(cur, to), `p-${cur}`));
+    if (cur < to) nodes.push(...slice(cur, to, `p-${cur}`));
     return nodes;
   };
 
@@ -400,7 +327,7 @@ export function TextObject({ object, pane }: { object: ObjectTag; pane?: TextPan
           }}
           title={labelValue}
         >
-          {withLineBreaks(text.substring(s, e), region.id)}
+          {slice(s, e, region.id)}
         </span>,
       );
       last = e;
@@ -408,12 +335,6 @@ export function TextObject({ object, pane }: { object: ObjectTag; pane?: TextPan
     if (last < text.length) parts.push(...renderPlain(last, text.length));
     return parts;
   };
-
-  const countLabel = query
-    ? searchMatches.length > 0
-      ? `${currentMatch + 1} / ${searchMatches.length}`
-      : '0 / 0'
-    : '';
 
   return (
     <div
@@ -423,150 +344,6 @@ export function TextObject({ object, pane }: { object: ObjectTag; pane?: TextPan
         pane === 'primary' && 'xl:shrink-0',
       )}
     >
-      {/* Toolbar: in-note search, reading controls, keyword watchlist.
-          Hidden in the admin config preview. */}
-      {!previewMode && (
-      <div className="mb-2 flex items-center gap-2">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            ref={searchInputRef}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={handleSearchKeyDown}
-            placeholder="Search this note…  (Ctrl/Cmd-F)"
-            className="h-9 pl-8"
-            aria-label="Search within the note"
-          />
-        </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-9 w-9 shrink-0"
-          onClick={() => setQuery('')}
-          disabled={!query}
-          aria-label="Clear search"
-        >
-          <X className="h-4 w-4" />
-        </Button>
-        <span className="w-14 shrink-0 text-center text-xs tabular-nums text-muted-foreground">
-          {countLabel}
-        </span>
-        <Button
-          variant="outline"
-          size="icon"
-          className="h-9 w-9 shrink-0"
-          onClick={() => goToMatch(-1)}
-          disabled={searchMatches.length === 0}
-          aria-label="Previous match"
-        >
-          <ChevronUp className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="outline"
-          size="icon"
-          className="h-9 w-9 shrink-0"
-          onClick={() => goToMatch(1)}
-          disabled={searchMatches.length === 0}
-          aria-label="Next match"
-        >
-          <ChevronDown className="h-4 w-4" />
-        </Button>
-
-        {/* Reading controls */}
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button variant="outline" size="icon" className="h-9 w-9 shrink-0" aria-label="Reading controls">
-              <TypeIcon className="h-4 w-4" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-72 space-y-4" align="end">
-            <div className="space-y-1.5">
-              <div className="flex justify-between text-sm">
-                <span>Text size</span>
-                <span className="text-muted-foreground">{prefs.fontSize}px</span>
-              </div>
-              <Slider
-                min={12}
-                max={24}
-                step={1}
-                value={[prefs.fontSize]}
-                onValueChange={([v]) => setPrefs((p) => ({ ...p, fontSize: v }))}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <div className="flex justify-between text-sm">
-                <span>Line spacing</span>
-                <span className="text-muted-foreground">{prefs.lineHeight.toFixed(1)}</span>
-              </div>
-              <Slider
-                min={1.2}
-                max={2.4}
-                step={0.1}
-                value={[prefs.lineHeight]}
-                onValueChange={([v]) => setPrefs((p) => ({ ...p, lineHeight: Math.round(v * 10) / 10 }))}
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-sm">Limit line width</span>
-              <Button
-                variant={prefs.maxWidth ? 'default' : 'outline'}
-                size="sm"
-                onClick={() => setPrefs((p) => ({ ...p, maxWidth: p.maxWidth ? null : 80 }))}
-              >
-                {prefs.maxWidth ? 'On' : 'Off'}
-              </Button>
-            </div>
-            <Button variant="ghost" size="sm" className="w-full" onClick={() => setPrefs(DEFAULT_PREFS)}>
-              Reset
-            </Button>
-          </PopoverContent>
-        </Popover>
-
-        {/* Keyword watchlist */}
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button
-              variant={watchTerms.length ? 'default' : 'outline'}
-              size="icon"
-              className="h-9 w-9 shrink-0"
-              aria-label="Keyword highlights"
-            >
-              <Highlighter className="h-4 w-4" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-80 space-y-3" align="end">
-            {adminKeywords.length > 0 && (
-              <div className="space-y-1.5">
-                <p className="text-sm font-medium">Project keywords</p>
-                <div className="flex flex-wrap gap-1">
-                  {adminKeywords.map((kw) => (
-                    <span
-                      key={kw}
-                      className="rounded-sm bg-muted px-1.5 py-0.5 text-xs underline decoration-2 decoration-sky-500 underline-offset-2"
-                    >
-                      {kw}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-            <p className="text-sm font-medium">Your keywords</p>
-            <Textarea
-              value={watchlistRaw}
-              onChange={(e) => setWatchlistRaw(e.target.value)}
-              placeholder={'pain\nibuprofen\nshortness of breath'}
-              className="h-32 text-sm"
-            />
-            <p className="text-xs text-muted-foreground">
-              {watchTerms.length} term{watchTerms.length === 1 ? '' : 's'} ·{' '}
-              {keywordMatches.length} match{keywordMatches.length === 1 ? '' : 'es'} in this note
-            </p>
-          </PopoverContent>
-        </Popover>
-      </div>
-      )}
-
       <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
         <PopoverTrigger asChild>
           <button ref={triggerRef} className="absolute opacity-0 w-0 h-0 p-0 m-0" />
@@ -594,9 +371,9 @@ export function TextObject({ object, pane }: { object: ObjectTag; pane?: TextPan
           </div>
         </PopoverContent>
       </Popover>
-      {/* NER section (header + label bank): below the search toolbar, above the note. */}
+      {/* NER section (header + label bank): above the note. */}
       {(nerHeader || myLabelControls.length > 0) && (
-        <div className="mt-4 mb-2 space-y-2">
+        <div className="mb-2 space-y-2">
           {nerHeader && (
             <h3 className="text-base font-bold text-foreground">{nerHeader}</h3>
           )}
@@ -613,12 +390,7 @@ export function TextObject({ object, pane }: { object: ObjectTag; pane?: TextPan
           pane === 'fill' && 'xl:max-h-none xl:min-h-[6rem]',
           pane === 'primary' && 'xl:min-h-0 xl:max-h-[40vh]',
         )}
-        style={{
-          whiteSpace: 'pre-wrap',
-          fontSize: `${prefs.fontSize}px`,
-          lineHeight: prefs.lineHeight,
-          maxWidth: prefs.maxWidth ? `${prefs.maxWidth}ch` : undefined,
-        }}
+        style={{ whiteSpace: 'pre-wrap', fontSize: '14px', lineHeight: 1.5 }}
       >
         {renderText()}
       </div>
