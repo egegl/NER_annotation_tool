@@ -134,6 +134,22 @@ const planLayout = (config: ParsedConfig) => {
   };
 };
 
+/** A Label Studio `style` attribute ("display: grid; gap: 1rem") as React style. */
+const cssStyle = (css?: string): React.CSSProperties | undefined => {
+  if (!css) return undefined;
+  const style: Record<string, string> = {};
+  for (const decl of css.split(';')) {
+    const at = decl.indexOf(':');
+    if (at < 0) continue;
+    const prop = decl.slice(0, at).trim();
+    const value = decl.slice(at + 1).trim();
+    if (!prop || !value) continue;
+    const key = prop.startsWith('--') ? prop : prop.replace(/-([a-z])/g, (_m, c) => c.toUpperCase());
+    style[key] = value;
+  }
+  return style;
+};
+
 function Key({ children }: { children: React.ReactNode }) {
   return (
     <kbd className="rounded border bg-muted px-1 font-sans text-[0.7rem] leading-4 text-foreground">
@@ -426,12 +442,16 @@ function AnnotatorBody({ nav }: { nav?: AnnotatorNav }) {
 
   const renderNode = (node: ConfigNode, key: string): React.ReactNode => {
     switch (node.tag) {
-      case 'View':
+      case 'View': {
+        // A View that sets its own display (flex or grid, for texts side by
+        // side) spaces its children with its own gap.
+        const style = cssStyle(node.attrs.style);
         return (
-          <div key={key} className="space-y-3">
+          <div key={key} style={style} className={style?.display ? undefined : 'space-y-3'}>
             {node.children.map((c, i) => renderNode(c, `${key}-${i}`))}
           </div>
         );
+      }
       case 'Header': {
         if (plan.nerHeaders.has(node)) return null;
         // In question mode a question's header is part of its row.

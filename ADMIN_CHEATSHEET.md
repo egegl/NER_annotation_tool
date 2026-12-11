@@ -29,6 +29,8 @@ Accounts and config must exist before the upload.
 - `toName` points at the `<Text>` name · `required="true"` gates the annotated count · `perRegion="true"` asks per span.
 - Five templates: Classification, NER, Relation Extraction, Aspect-Based Sentiment, Summarization.
 - LLM-generated Label Studio XML works 1:1. Save is greyed out while the config is invalid.
+- In a `dialogue="true"` text, `**words**` show in bold (the asterisks stay hidden).
+- `<View style="...">` takes Label Studio's CSS, e.g. `display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0.75rem` puts the `<Text>`s inside it side by side.
 
 ## Upload
 
@@ -51,7 +53,6 @@ Accounts and config must exist before the upload.
 - Select text → label picker, or click a label first, then select.
 - Regions card: click a span to select, trash to delete, link icon for relations.
 - Autosaves. There is no Save button.
-- Ctrl/Cmd-F search · T reading size · pen keyword list.
 - `Annotated x / N` counts only cases where every `required` control is answered.
 
 ## Reviewer Mode
