@@ -18,7 +18,11 @@ export interface ProjectSummary {
   createdAt: string;
   createdBy: string | null;
   assignedCount: number;
+  /** Emails of the accounts on it. */
+  assignedEmails: string[];
   taskCount: number;
+  /** How many of its cases have a saved answer from any account. */
+  answeredCount: number;
 }
 
 interface Props {

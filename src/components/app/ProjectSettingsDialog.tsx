@@ -3,6 +3,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { AnnotationResult, CaseData } from '@/types';
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -25,20 +35,44 @@ const SAMPLE_TEXT =
   'Acme Corp reported strong quarterly earnings on May 3, 2026. ' +
   'Customers praised the battery life but complained about the price.';
 
+/** The project a save lands on, and who else depends on its config. */
+export interface SaveTarget {
+  id: number;
+  fileName: string;
+  /** Emails of the accounts on it, other than the admin's own. */
+  otherAccounts: string[];
+  /** How many of its cases have a saved answer from any account. */
+  answeredCount: number;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   currentXml: string;
-  onSave: (xml: string) => void;
+  /** Save the config. `confirmed` is true when the admin has agreed to replace
+   * the config of a project in use. Resolves false when the save did not go
+   * through, which keeps the dialog (and the draft) open. */
+  onSave: (xml: string, confirmed: boolean) => Promise<boolean> | boolean;
+  /** Where a save lands: the project on screen, or null when none is open and
+   * the config is only kept for the next upload. */
+  target?: SaveTarget | null;
   /** Current case used as the preview sample (falls back to placeholder text). */
   previewCase?: CaseData;
   /** When true (annotators), the config is view-only: no editing, templates or save. */
   readOnly?: boolean;
 }
 
-export function ProjectSettingsDialog({ open, onOpenChange, currentXml, onSave, previewCase, readOnly = false }: Props) {
+export function ProjectSettingsDialog({ open, onOpenChange, currentXml, onSave, target = null, previewCase, readOnly = false }: Props) {
   const [draft, setDraft] = useState(currentXml);
   const [previewResults, setPreviewResults] = useState<AnnotationResult[]>([]);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // A project other accounts are on, or with saved answers, takes a new config
+  // only after the admin has seen its name and those counts.
+  const inUse = !!target && (target.otherAccounts.length > 0 || target.answeredCount > 0);
 
   // Reset the editor to the saved config each time the dialog opens.
   useEffect(() => {
@@ -64,14 +98,26 @@ export function ProjectSettingsDialog({ open, onOpenChange, currentXml, onSave, 
     setPreviewResults([]);
   };
 
+  const save = async (confirmed: boolean) => {
+    if (!parsed.valid || saving) return;
+    setSaving(true);
+    try {
+      const saved = await onSave(draft, confirmed);
+      if (saved) onOpenChange(false);
+    } finally {
+      setSaving(false);
+      setConfirmOpen(false);
+    }
+  };
+
   const handleSave = () => {
-    if (!parsed.valid) return;
-    onSave(draft);
-    onOpenChange(false);
+    if (inUse) setConfirmOpen(true);
+    else void save(false);
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+    <Dialog open={open} onOpenChange={(o) => !saving && onOpenChange(o)}>
       <DialogContent className="max-w-5xl">
         <DialogHeader>
           <DialogTitle>Labeling Setup</DialogTitle>
@@ -169,18 +215,77 @@ export function ProjectSettingsDialog({ open, onOpenChange, currentXml, onSave, 
               <Button variant="ghost" onClick={() => loadTemplate(DEFAULT_XML)}>
                 <RotateCcw /> Reset to default
               </Button>
-              <div className="flex gap-2">
-                <Button variant="outline" onClick={() => onOpenChange(false)}>
-                  Cancel
-                </Button>
-                <Button onClick={handleSave} disabled={!parsed.valid}>
-                  Save
-                </Button>
+              <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2">
+                <p className="min-w-0 text-right text-xs text-muted-foreground" data-testid="save-target">
+                  {target ? (
+                    <>
+                      Saves to <strong className="break-all text-foreground">{target.fileName}</strong>{' '}
+                      (project {target.id})
+                      {inUse && (
+                        <span className="text-amber-700 dark:text-amber-400">
+                          {' '}· in use
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    'No project is open. This setup is kept for your next upload.'
+                  )}
+                </p>
+                <div className="flex gap-2">
+                  <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+                    Cancel
+                  </Button>
+                  <Button onClick={handleSave} disabled={!parsed.valid || saving}>
+                    {saving ? 'Saving…' : 'Save'}
+                  </Button>
+                </div>
               </div>
             </>
           )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <AlertDialog open={confirmOpen} onOpenChange={(o) => { if (!o && !saving) setConfirmOpen(false); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle className="break-all">
+            Replace the labeling setup of {target?.fileName}?
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            Project {target?.id} is in use
+            {target && target.otherAccounts.length > 0 &&
+              `: ${plural(target.otherAccounts.length, 'other account is', 'other accounts are')} on it`}
+            {target && target.answeredCount > 0 &&
+              `${target.otherAccounts.length > 0 ? ', and' : ':'} ${plural(target.answeredCount, 'case has', 'cases have')} saved answers`}
+            . Everyone on it gets the new setup the next time the project loads. Saved
+            answers are not changed, so they may no longer match the questions.
+          </AlertDialogDescription>
+          {target && target.otherAccounts.length > 0 && (
+            <div className="text-sm text-muted-foreground">
+              <p>Accounts on it:</p>
+              <ul className="mt-1 list-disc pl-5">
+                {target.otherAccounts.map((email) => (
+                  <li key={email} className="break-all">{email}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <p className="text-sm text-muted-foreground">
+            If this setup is meant for another project, cancel and open that project first.
+          </p>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={saving}>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={(e) => { e.preventDefault(); void save(true); }}
+            disabled={saving}
+          >
+            {saving ? 'Saving…' : 'Replace setup'}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    </>
   );
 }

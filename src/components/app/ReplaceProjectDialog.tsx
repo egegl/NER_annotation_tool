@@ -33,6 +33,9 @@ interface Props {
   /** The new file being uploaded, and its case count (for the summary line). */
   fileName: string;
   caseCount: number;
+  /** The project on screen, whose labeling setup the new project starts with
+   * (null: none open, it starts with the setup staged in Labeling Setup). */
+  templateFrom: string | null;
   /** The signed-in admin's email, so we can flag their own row. */
   currentEmail: string | null;
   /** Assign the chosen accounts to the new project (empty = assign nobody). */
@@ -50,6 +53,7 @@ export function ReplaceProjectDialog({
   onOpenChange,
   fileName,
   caseCount,
+  templateFrom,
   currentEmail,
   onConfirm,
 }: Props) {
@@ -157,6 +161,19 @@ export function ReplaceProjectDialog({
               </div>
             ))}
           </div>
+
+          <p className="border-t pt-2 text-xs text-muted-foreground" data-testid="template-source">
+            {templateFrom ? (
+              <>
+                The new project starts with the labeling setup of{' '}
+                <strong className="break-all text-foreground">{templateFrom}</strong>, the project
+                open now. To give it its own, open the new project after the upload and
+                then use Labeling Setup: a setup saved before that lands on {templateFrom}.
+              </>
+            ) : (
+              'The new project starts with the setup now in Labeling Setup. You can change it after the upload.'
+            )}
+          </p>
         </div>
 
         <DialogFooter className="gap-2 sm:justify-end">

@@ -68,6 +68,8 @@ export interface ProjectListItem {
   assignedEmails: string[];
   /** How many task rows (cases) it holds. */
   taskCount: number;
+  /** How many of its cases have a saved answer from any account. */
+  answeredCount: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -115,6 +117,11 @@ export const getTaskProjectId = (taskId: number): number | null =>
     | { project_id: number }
     | undefined)?.project_id ?? null);
 
+/** Cases of project `p` with a saved answer from any account. A cleared answer
+ * stays as an empty row, so those are left out. */
+const ANSWERED_CASES = `SELECT COUNT(DISTINCT a.task_id) FROM annotations a
+  JOIN tasks t ON t.id = a.task_id WHERE t.project_id = p.id AND a.results_json != '[]'`;
+
 /** The projects this admin can see, newest first, with assignment + size
  * counts (switcher, Projects dialog, Reviewer Mode and Export pickers). */
 export const listProjectsForAdmin = (admin: SessionUser): ProjectListItem[] =>
@@ -127,7 +134,8 @@ export const listProjectsForAdmin = (admin: SessionUser): ProjectListItem[] =>
                 p.created_by AS createdBy,
                 (SELECT COUNT(*) FROM users u WHERE u.project_id = p.id) AS assignedCount,
                 (SELECT group_concat(u.email, char(10)) FROM users u WHERE u.project_id = p.id) AS assignedEmails,
-                (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id) AS taskCount
+                (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id) AS taskCount,
+                (${ANSWERED_CASES}) AS answeredCount
            FROM project p
           WHERE ${VISIBLE_TO_ADMIN}
           ORDER BY p.created_at DESC, p.id DESC`,
@@ -260,6 +268,21 @@ export const updateProjectConfig = (projectId: number, configXml: string) => {
     .run(configXml, projectId);
   if (result.changes === 0) throw new Error('No project to configure yet.');
 };
+
+/** Who else depends on a project's labeling config: the accounts on it other
+ * than `exceptUserId` (the admin about to change it), and how many of its cases
+ * have saved answers. A config change reaches all of them. */
+export const getProjectUse = (
+  projectId: number,
+  exceptUserId: number,
+): { otherAccounts: number; answeredCount: number } =>
+  getDb()
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM users u WHERE u.project_id = p.id AND u.id != @exceptUserId) AS otherAccounts,
+              (${ANSWERED_CASES}) AS answeredCount
+         FROM project p WHERE p.id = @projectId`,
+    )
+    .get({ projectId, exceptUserId }) as { otherAccounts: number; answeredCount: number };
 
 /** Update one project's Reviewer Mode blind-adjudication setting. */
 export const setReviewBlind = (projectId: number, blind: boolean) => {

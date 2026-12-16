@@ -4,6 +4,7 @@ import { HttpError, requireAdmin, requireUser } from '@/lib/server/auth';
 import {
   appendTasksAndAssign,
   createProjectAndAssign,
+  getProjectUse,
   getTasksForProject,
   getUserProject,
   getUserProjectId,
@@ -123,11 +124,21 @@ export async function PUT(request: Request) {
  * it is showing (`projectId`), so a save from a tab that is still on an older
  * project, or from Reviewer Mode on another file, lands on the project whose
  * config was edited. Without one it falls back to the admin's current project.
+ *
+ * A project that other accounts are on, or that has saved answers, only takes a
+ * new config with `confirmed: true`: the change reaches everyone on it, and a
+ * config saved onto the wrong project replaces the questions under answers
+ * already given. Without it the answer is 409 with the counts, and the client
+ * asks the admin first.
  */
 export async function PATCH(request: Request) {
   try {
     const admin = await requireAdmin();
-    const body = (await request.json()) as { configXml?: string; projectId?: number };
+    const body = (await request.json()) as {
+      configXml?: string;
+      projectId?: number;
+      confirmed?: boolean;
+    };
     if (!body.configXml) {
       return NextResponse.json({ error: 'configXml is required.' }, { status: 400 });
     }
@@ -138,7 +149,26 @@ export async function PATCH(request: Request) {
     if (!projectId) {
       return NextResponse.json({ error: 'No project to configure yet.' }, { status: 400 });
     }
-    requireVisibleProject(admin, projectId);
+    const project = requireVisibleProject(admin, projectId);
+    if (body.confirmed !== true) {
+      const use = getProjectUse(projectId, admin.id);
+      if (use.otherAccounts > 0 || use.answeredCount > 0) {
+        const parts = [
+          use.otherAccounts > 0 &&
+            `${use.otherAccounts} other account${use.otherAccounts === 1 ? ' is' : 's are'} on it`,
+          use.answeredCount > 0 &&
+            `${use.answeredCount} of its cases ${use.answeredCount === 1 ? 'has' : 'have'} saved answers`,
+        ].filter(Boolean);
+        return NextResponse.json(
+          {
+            error: `${project.file_name} (project ${projectId}) is in use: ${parts.join(' and ')}. Save again and confirm to replace its labeling setup.`,
+            needsConfirmation: true,
+            ...use,
+          },
+          { status: 409 },
+        );
+      }
+    }
     updateProjectConfig(projectId, body.configXml);
     return NextResponse.json({ ok: true });
   } catch (error) {

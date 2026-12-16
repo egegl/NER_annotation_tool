@@ -14,7 +14,7 @@ import { Progress } from '@/components/ui/progress';
 import { FileDown, FolderOpen, Pencil, ChevronLeft, ChevronRight, FileText, UploadCloud, LogOut, Settings2, Check, AlertTriangle, Users, SkipForward, ClipboardCheck } from 'lucide-react';
 import { Badge } from "@/components/ui/badge";
 import { Annotator } from '@/components/app/annotator';
-import { ProjectSettingsDialog } from '@/components/app/ProjectSettingsDialog';
+import { ProjectSettingsDialog, type SaveTarget } from '@/components/app/ProjectSettingsDialog';
 import { ReplaceProjectDialog } from '@/components/app/ReplaceProjectDialog';
 import { ManageProjectsDialog } from '@/components/app/ManageProjectsDialog';
 import { AccessSettingsDialog } from '@/components/app/AccessSettingsDialog';
@@ -472,24 +472,54 @@ export default function AnnotatePage() {
         router.push('/');
     };
 
-    /** Admin: save the shared labeling config. Before the project exists this just
-     * stages the config locally; it is sent with the first upload. */
-    const handleSaveConfig = async (xml: string) => {
-        setConfigXml(xml);
+    /** Admin: where a Labeling Setup save lands (the project on screen) and who
+     * else depends on that project, so the dialog can name it and ask before
+     * replacing the config of a project in use. Null when no project is open. */
+    const saveTarget = useMemo<SaveTarget | null>(() => {
+        if (shownProjectId == null) return null;
+        const listed = projects?.find((p) => p.id === shownProjectId);
+        return {
+            id: shownProjectId,
+            fileName: listed?.fileName ?? fileName,
+            otherAccounts: (listed?.assignedEmails ?? []).filter((email) => email !== user),
+            answeredCount: listed?.answeredCount ?? 0,
+        };
+    }, [shownProjectId, projects, fileName, user]);
+
+    // The counts behind saveTarget change as annotators work: reload them each
+    // time Labeling Setup opens.
+    useEffect(() => {
+        if (settingsOpen && isAdmin) void refreshProjects();
+    }, [settingsOpen, isAdmin, refreshProjects]);
+
+    /** Admin: save the shared labeling config onto the project on screen. Before
+     * a project exists this just stages the config locally; it is sent with the
+     * first upload. Returns whether the save went through. The server refuses an
+     * unconfirmed save onto a project in use, also when this page's counts are
+     * stale; the counts are then reloaded so the next Save asks first. */
+    const handleSaveConfig = async (xml: string, confirmed: boolean): Promise<boolean> => {
         if (shownProjectId != null) {
             try {
                 const res = await fetch(api('/api/project'), {
                     method: 'PATCH',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ configXml: xml, projectId: shownProjectId }),
+                    body: JSON.stringify({ configXml: xml, projectId: shownProjectId, confirmed }),
                 });
                 await readJson(res);
             } catch (error) {
-                toast({ variant: 'destructive', title: 'Could not save config', description: error instanceof Error ? error.message : undefined });
-                return;
+                toast({ variant: 'destructive', title: 'Labeling Setup not saved', description: error instanceof Error ? error.message : undefined });
+                void refreshProjects();
+                return false;
             }
         }
-        toast({ title: 'Labeling Setup Saved', description: 'The shared annotation interface has been updated.' });
+        setConfigXml(xml);
+        toast({
+            title: 'Labeling Setup Saved',
+            description: saveTarget
+                ? `Saved to ${saveTarget.fileName} (project ${saveTarget.id}).`
+                : 'Kept for your next upload.',
+        });
+        return true;
     };
 
     /** Parse an imported file (client-side), detect its columns, then ask the
@@ -730,6 +760,7 @@ export default function AnnotatePage() {
             onOpenChange={(o) => { if (!o) setPendingUpload(null); }}
             fileName={pendingUpload.fileName}
             caseCount={pendingUpload.cases.length}
+            templateFrom={shownProjectId != null ? fileName : null}
             currentEmail={user}
             onConfirm={async (assignUserIds) => {
                 await uploadProject(pendingUpload.cases, pendingUpload.fileName, pendingUpload.keywords, assignUserIds);
@@ -757,6 +788,7 @@ export default function AnnotatePage() {
             onOpenChange={setSettingsOpen}
             currentXml={configXml}
             onSave={handleSaveConfig}
+            target={isAdmin ? saveTarget : null}
             previewCase={currentCase}
             readOnly={!isAdmin}
         />

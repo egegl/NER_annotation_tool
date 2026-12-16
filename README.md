@@ -49,7 +49,11 @@ The top bar reads left to right as project, mode, actions, account:
   project…** and **Manage projects…** (an Open button per row, and delete;
   accounts on a deleted project are left on none).
 - **Annotate | Review** switches between your own annotating and Reviewer Mode.
-- **Labeling Setup** and **Export** act on the open project.
+- **Labeling Setup** and **Export** act on the open project. Labeling Setup names
+  the project a save lands on, next to Save. When other accounts are on that
+  project or it has saved answers, Save asks first with the name and the
+  counts, and the server refuses the change without that confirmation. A new
+  upload starts with the open project's setup; the upload dialog says which.
 - **Account menu** (right corner) has **Access Settings**, which includes a
   project picker per account, so an annotator can be moved to any existing
   project without uploading anything.
